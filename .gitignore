@@ -1,0 +1,76 @@
+# Environments and caches
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Astronomical datasets and large processing data
+Dataset/
+*.fit
+*.fits
+*.fts
+*.FITS
+*.FIT
+*.FTS
+*.cr2
+*.CR2
+*.cr3
+*.CR3
+*.nef
+*.NEF
+*.arw
+*.ARW
+*.dng
+*.DNG
+*.raf
+*.RAF
+*.tif
+*.tiff
+
+# Runtime storage and database
+storage/uploads/*
+storage/workspaces/*
+storage/outputs/*
+storage/reports/*
+storage/worker_heartbeat.json
+!storage/uploads/.gitkeep
+!storage/workspaces/.gitkeep
+!storage/outputs/.gitkeep
+!storage/reports/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+
+# ML checkpoints and generated training artifacts
+ml/checkpoints/*.pt
+ml/checkpoints/*.pth
+ml/checkpoints/*.safetensors
+ml/checkpoints/*.onnx
+ml/artifacts/
+*.npy
+*.npz
+
+# Flutter / Dart / Android / iOS build artifacts
+mobile/.dart_tool/
+mobile/.packages
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/android/.gradle/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/ios/Flutter/Flutter.framework
+mobile/ios/Flutter/Flutter.podspec
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

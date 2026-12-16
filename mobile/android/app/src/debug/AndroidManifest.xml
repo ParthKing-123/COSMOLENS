@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Allow local HTTP backend (10.0.2.2 / LAN IP) strictly in debug builds -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>
