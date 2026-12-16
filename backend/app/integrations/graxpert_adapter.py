@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import threading
 import time
@@ -35,6 +36,26 @@ class GraXpertAdapter:
         self.settings = settings or get_settings()
         self._lock = threading.Lock()
         self._active_procs: dict[str, subprocess.Popen[str]] = {}
+
+    @staticmethod
+    def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
+        """Terminate process and child workers (important for PyInstaller GraXpert.exe on Windows)."""
+        try:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            else:
+                proc.kill()
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
     def detect_installation(self) -> Optional[Path]:
         return self.settings.resolve_graxpert_executable()
@@ -88,8 +109,11 @@ class GraXpertAdapter:
             stdout, stderr = proc.communicate(timeout=timeout)
             return proc.returncode, stdout, stderr, round(time.monotonic() - start, 2), None
         except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = proc.communicate()
+            self._kill_process_tree(proc)
+            try:
+                stdout, stderr = proc.communicate(timeout=5)
+            except Exception:
+                stdout, stderr = "", ""
             return -1, stdout, stderr, round(time.monotonic() - start, 2), f"GraXpert timed out after {timeout}s."
         finally:
             if job_id:
@@ -119,6 +143,7 @@ class GraXpertAdapter:
         correction: str = "Subtraction",
         save_background_model: bool = True,
         job_id: Optional[str] = None,
+        timeout_seconds: Optional[int] = None,
     ) -> GraXpertResult:
         exe = self.detect_installation()
         if not exe:
@@ -149,7 +174,9 @@ class GraXpertAdapter:
         if self.settings.graxpert_background_model_version:
             cmd.extend(["-ai_version", self.settings.graxpert_background_model_version])
 
-        rc, out, err, dur, timeout_err = self._run_cli(cmd, job_id=job_id)
+        rc, out, err, dur, timeout_err = self._run_cli(
+            cmd, job_id=job_id, timeout_seconds=timeout_seconds
+        )
         if timeout_err or rc != 0:
             return GraXpertResult(
                 success=False,
@@ -218,6 +245,7 @@ class GraXpertAdapter:
         strength: float = 0.35,
         batch_size: Optional[int] = None,
         job_id: Optional[str] = None,
+        timeout_seconds: Optional[int] = None,
     ) -> GraXpertResult:
         exe = self.detect_installation()
         if not exe:
@@ -250,7 +278,9 @@ class GraXpertAdapter:
             if self.settings.graxpert_denoise_model_version:
                 cmd.extend(["-ai_version", self.settings.graxpert_denoise_model_version])
 
-            rc, out, err, dur, timeout_err = self._run_cli(cmd, job_id=job_id)
+            rc, out, err, dur, timeout_err = self._run_cli(
+                cmd, job_id=job_id, timeout_seconds=timeout_seconds
+            )
             combined_log = f"{out}\n{err}".lower()
             if rc != 0 and ("out of memory" in combined_log or "oom" in combined_log) and bs > 1:
                 bs = max(1, bs // 2)
@@ -304,10 +334,6 @@ class GraXpertAdapter:
         with self._lock:
             proc = self._active_procs.get(job_id)
         if proc and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            self._kill_process_tree(proc)
             return True
         return False

@@ -173,6 +173,7 @@ class SirilAdapter:
 
         stdout_lines: list[str] = []
         stderr_lines: list[str] = []
+        timed_out_flag = threading.Event()
 
         proc = subprocess.Popen(
             command,
@@ -184,6 +185,29 @@ class SirilAdapter:
             shell=False,
         )
 
+        def _kill_tree() -> None:
+            timed_out_flag.set()
+            try:
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        check=False,
+                    )
+                else:
+                    proc.kill()
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+        watchdog = threading.Timer(float(timeout), _kill_tree)
+        watchdog.daemon = True
+        watchdog.start()
+
         if job_id:
             with self._lock:
                 self._active_procs[job_id] = proc
@@ -194,24 +218,31 @@ class SirilAdapter:
                 stdout_lines.append(line)
                 if progress_cb:
                     progress_cb(line.strip())
-                if (time.monotonic() - start) > timeout:
-                    proc.kill()
+                if timed_out_flag.is_set() or (time.monotonic() - start) > timeout:
+                    _kill_tree()
+                    break
+
+            if timed_out_flag.is_set():
+                try:
                     proc.wait(timeout=5)
-                    return SirilExecutionResult(
-                        success=False,
-                        returncode=-1,
-                        script_path=script_path,
-                        stdout="".join(stdout_lines),
-                        stderr="".join(stderr_lines),
-                        duration_seconds=round(time.monotonic() - start, 2),
-                        error=f"Siril execution timed out after {timeout}s.",
-                    )
+                except Exception:
+                    pass
+                return SirilExecutionResult(
+                    success=False,
+                    returncode=-1,
+                    script_path=script_path,
+                    stdout="".join(stdout_lines),
+                    stderr="".join(stderr_lines),
+                    duration_seconds=round(time.monotonic() - start, 2),
+                    error=f"Siril execution timed out after {timeout}s.",
+                )
 
             remaining_err = proc.stderr.read() if proc.stderr else ""
             if remaining_err:
                 stderr_lines.append(remaining_err)
             rc = proc.wait(timeout=15)
         finally:
+            watchdog.cancel()
             if job_id:
                 with self._lock:
                     self._active_procs.pop(job_id, None)
@@ -416,6 +447,7 @@ class SirilAdapter:
         *,
         is_cfa: bool,
         job_id: Optional[str] = None,
+        timeout_seconds: Optional[int] = None,
     ) -> SirilExecutionResult:
         process_dir = workspace / "process"
         masters_dir = workspace / "masters"
@@ -436,7 +468,13 @@ class SirilAdapter:
             expected_stem = process_dir / f"pp_{staged.stem}"
         lines.extend(["cd ..", "close"])
 
-        res = self.run_script(workspace, lines, script_name="calibrate_single.ssf", job_id=job_id)
+        res = self.run_script(
+            workspace,
+            lines,
+            script_name="calibrate_single.ssf",
+            job_id=job_id,
+            timeout_seconds=timeout_seconds,
+        )
         if not res.success:
             return res
 
@@ -540,6 +578,7 @@ class SirilAdapter:
         already_debayered: bool = False,
         job_id: Optional[str] = None,
         progress_cb: Optional[Callable[[str], None]] = None,
+        timeout_seconds: Optional[int] = None,
     ) -> SirilExecutionResult:
         """Execute end-to-end Siril convert -> calibrate -> register -> stack in one isolated workspace."""
         exe = self.detect_installation()
@@ -603,6 +642,7 @@ class SirilAdapter:
             script_name="cosmolens_stack.ssf",
             job_id=job_id,
             progress_cb=progress_cb,
+            timeout_seconds=timeout_seconds,
         )
         res.warnings.extend(master_warnings)
         if not res.success:

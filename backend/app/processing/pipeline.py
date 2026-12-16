@@ -198,6 +198,9 @@ def execute_processing_pipeline(
                 f"Processing exceeded the {cfg.job_timeout_seconds}s maximum job timeout."
             )
 
+    def remaining_seconds(reserve_seconds: int = 30) -> int:
+        return int(job_deadline - time.monotonic() - reserve_seconds)
+
     def report_stage(
         stage: str,
         msg: str,
@@ -338,11 +341,12 @@ def execute_processing_pipeline(
 
         def _rendered_restore(strength: float) -> tuple[np.ndarray, str]:
             nonlocal last_ops
+            ratio = min(1.0, strength / max(plan.denoising_strength, 0.01)) if plan.denoising_strength > 0 else 1.0
             r_res = enhance_rendered_image(
                 work_rgb,
                 base_rgb=base_rgb,
                 denoise_strength=strength,
-                background_strength=plan.background_strength,
+                background_strength=plan.background_strength * ratio,
                 sky_mask=sky_mask_r,
                 foreground_mask=fg_mask_r,
                 base_warnings=base_warns,
@@ -478,6 +482,7 @@ def execute_processing_pipeline(
                 cal_plan,
                 is_cfa=is_cfa,
                 job_id=job_id,
+                timeout_seconds=max(30, min(cfg.siril_timeout_seconds, remaining_seconds(45))),
             )
             if not s_res.success or not s_res.output_fits:
                 raise RuntimeError(f"Siril single-frame calibration failed: {s_res.error}")
@@ -505,6 +510,7 @@ def execute_processing_pipeline(
                 is_cfa=is_cfa,
                 already_debayered=already_debayered,
                 job_id=job_id,
+                timeout_seconds=max(30, min(cfg.siril_timeout_seconds, remaining_seconds(45))),
             )
             all_warnings.extend(s_res.warnings)
             if not s_res.success or not s_res.output_fits:
@@ -596,18 +602,27 @@ def execute_processing_pipeline(
     working_fits_for_gx = pre_ai_saved_fits
 
     if plan.background_method == "graxpert":
-        gx_bg = graxpert.extract_background(
-            working_fits_for_gx,
-            workspace / "gx_bg_corrected",
-            smoothing=plan.background_smoothing,
-            job_id=job_id,
-        )
-        if gx_bg.success and gx_bg.output_fits:
-            working_arr, _ = _read_fits_array(gx_bg.output_fits)
-            working_fits_for_gx = gx_bg.output_fits
-            algorithms_used.append("GraXpert AI background extraction")
+        bg_budget = min(cfg.graxpert_timeout_seconds, remaining_seconds(90), 120)
+        if bg_budget >= 30:
+            gx_bg = graxpert.extract_background(
+                working_fits_for_gx,
+                workspace / "gx_bg_corrected",
+                smoothing=plan.background_smoothing,
+                job_id=job_id,
+                timeout_seconds=bg_budget,
+            )
+            if gx_bg.success and gx_bg.output_fits:
+                working_arr, _ = _read_fits_array(gx_bg.output_fits)
+                working_fits_for_gx = gx_bg.output_fits
+                algorithms_used.append("GraXpert AI background extraction")
+            else:
+                all_warnings.append(f"GraXpert background extraction failed ({gx_bg.error}); using classical fallback.")
+                cl_bg = extract_background_classical(working_arr, protect_mask=masks.combined_protect_mask)
+                working_arr = cl_bg.corrected
+                all_warnings.extend(cl_bg.warnings)
+                algorithms_used.append(cl_bg.method)
         else:
-            all_warnings.append(f"GraXpert background extraction failed ({gx_bg.error}); using classical fallback.")
+            all_warnings.append("Skipped GraXpert background extraction to keep job within the 600s time budget; using fast classical fallback.")
             cl_bg = extract_background_classical(working_arr, protect_mask=masks.combined_protect_mask)
             working_arr = cl_bg.corrected
             all_warnings.extend(cl_bg.warnings)
@@ -628,33 +643,55 @@ def execute_processing_pipeline(
     save_linear_fits_with_provenance(working_arr, bg_extracted_fits, reference_header=ref_hdr)
 
     model_used_info: dict[str, Any] = {"name": "none", "version": None, "type": "none"}
+    cached_ai_denoised: Optional[np.ndarray] = None
+    cached_ai_meta: Optional[tuple[dict[str, Any], str]] = None
+    ai_timed_out_or_failed = False
 
     def _linear_restore(strength: float) -> tuple[np.ndarray, str]:
-        nonlocal model_used_info
+        nonlocal model_used_info, cached_ai_denoised, cached_ai_meta, ai_timed_out_or_failed
         if plan.denoising_model == "skip" or strength <= 0.02:
             model_used_info = {"name": "none", "version": None, "type": "skipped"}
             return working_arr.copy(), "skipped"
 
-        if plan.denoising_model == "graxpert":
-            gx_den = graxpert.denoise(
-                bg_extracted_fits,
-                workspace / f"gx_den_{int(strength * 100)}",
-                strength=strength,
-                job_id=job_id,
-            )
-            if gx_den.success and gx_den.output_fits:
-                arr_out, _ = _read_fits_array(gx_den.output_fits)
-                model_used_info = {"name": "GraXpert-AI-Denoise", "version": cfg.graxpert_denoise_model_version or "installed", "type": "pretrained_ai"}
-                return arr_out, "graxpert_ai_denoise"
-            all_warnings.append(f"GraXpert denoising failed ({gx_den.error}); falling back to classical NLM.")
+        # Fast adaptive blending on quality-gate retries when first AI inference already completed
+        if cached_ai_denoised is not None and cached_ai_meta is not None:
+            alpha = min(1.0, max(0.05, strength / max(plan.denoising_strength, 0.01)))
+            blended = (1.0 - alpha) * working_arr + alpha * cached_ai_denoised
+            model_used_info, method_tag = cached_ai_meta
+            return blended.astype(np.float32), method_tag
 
-        if plan.denoising_model == "custom_unet":
+        if plan.denoising_model == "graxpert" and not ai_timed_out_or_failed:
+            den_budget = min(cfg.graxpert_timeout_seconds, remaining_seconds(45), 150)
+            if den_budget >= 35:
+                gx_den = graxpert.denoise(
+                    bg_extracted_fits,
+                    workspace / f"gx_den_{int(strength * 100)}",
+                    strength=strength,
+                    job_id=job_id,
+                    timeout_seconds=den_budget,
+                )
+                if gx_den.success and gx_den.output_fits:
+                    arr_out, _ = _read_fits_array(gx_den.output_fits)
+                    cached_ai_denoised = arr_out
+                    model_used_info = {"name": "GraXpert-AI-Denoise", "version": cfg.graxpert_denoise_model_version or "installed", "type": "pretrained_ai"}
+                    cached_ai_meta = (model_used_info, "graxpert_ai_denoise")
+                    return arr_out, "graxpert_ai_denoise"
+                ai_timed_out_or_failed = True
+                all_warnings.append(f"GraXpert denoising unavailable/timed out ({gx_den.error}); falling back to fast classical masked denoising.")
+            else:
+                ai_timed_out_or_failed = True
+                all_warnings.append("Skipped slow GraXpert AI denoise to finish within the 600s job limit; using fast classical masked denoising.")
+
+        if plan.denoising_model == "custom_unet" and not ai_timed_out_or_failed:
             try:
                 out_unet, meta_u = custom_engine.denoise(working_arr, strength=strength)
+                cached_ai_denoised = out_unet
                 model_used_info = {**meta_u, "type": "custom_residual_unet"}
+                cached_ai_meta = (model_used_info, "cosmolens_residual_unet")
                 return out_unet, "cosmolens_residual_unet"
             except Exception as exc:
-                all_warnings.append(f"Custom U-Net inference failed ({exc}); falling back to classical NLM.")
+                ai_timed_out_or_failed = True
+                all_warnings.append(f"Custom U-Net inference failed ({exc}); falling back to classical masked denoising.")
 
         out_cl = _classical_linear_denoise(working_arr, strength=strength, protect_mask=masks.combined_protect_mask)
         model_used_info = {"name": "classical-masked-NLM", "version": cv2.__version__, "type": "classical_fallback"}

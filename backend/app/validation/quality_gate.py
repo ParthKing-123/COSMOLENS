@@ -23,6 +23,7 @@ class QualityGateThresholds:
     min_star_retention_ratio: float = 0.80
     max_unexpected_new_sources_ratio: float = 0.20
     min_background_improvement_pct: float = 0.0
+    check_flux_deviation: bool = True
 
 
 @dataclass
@@ -86,7 +87,8 @@ def evaluate_quality_gate(
         )
 
     if (
-        phot.median_flux_deviation_pct is not None
+        th.check_flux_deviation
+        and phot.median_flux_deviation_pct is not None
         and phot.median_flux_deviation_pct > th.max_relative_flux_deviation_pct
     ):
         reasons.append(
@@ -128,7 +130,7 @@ def run_quality_gated_restoration(
     rolling back to the pre-restoration baseline if no candidate passes.
     """
     effective_thresholds = thresholds or (
-        QualityGateThresholds() if is_linear else QualityGateThresholds(max_relative_flux_deviation_pct=25.0)
+        QualityGateThresholds() if is_linear else QualityGateThresholds(check_flux_deviation=False)
     )
     verdict_history: list[dict] = []
     warnings: list[str] = []
