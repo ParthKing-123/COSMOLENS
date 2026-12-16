@@ -79,6 +79,8 @@ class ExposureGroup:
     y_binning: Optional[int]
     mean_ra_deg: Optional[float]
     mean_dec_deg: Optional[float]
+    channels: int = 1
+    stage_bucket: str = "raw"
     frame_ids: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -142,7 +144,7 @@ def classify_frame(
         )
 
     rel_lower = relative_path.replace("\\", "/").lower()
-    name_lower = path.name.lower()
+    name_lower = Path(rel_lower).name if rel_lower else path.name.lower()
     history_text = " | ".join(meta.history).lower()
     img_type_hdr = (meta.image_type_header or "").strip().lower()
     obj_hdr = (meta.object_name or "").strip().lower()
@@ -256,6 +258,10 @@ def classify_frame(
             warnings=warnings,
         )
 
+    if any(tok in rel_lower for tok in ("/drizztmp/", "drizztmp/", "/process/", "process/")):
+        evidence.append("Intermediate drizzle/process working directory file detected")
+        return FrameClassification(role="registered_light", confidence=0.88, evidence=evidence, warnings=warnings)
+
     if name_lower.startswith("r_pp_") or name_lower.startswith("r_") or "register" in history_text:
         evidence.append("Registered light frame prefix/history detected")
         return FrameClassification(role="registered_light", confidence=0.85, evidence=evidence, warnings=warnings)
@@ -292,8 +298,18 @@ def angular_separation_deg(ra1: float, dec1: float, ra2: float, dec2: float) -> 
     return math.degrees(math.acos(cos_sep))
 
 
+def _stage_bucket(role: FrameRole) -> str:
+    if role == "raw_light":
+        return "raw"
+    if role in ("calibrated_light", "registered_light"):
+        return "preprocessed"
+    if role == "stacked_linear":
+        return "stacked"
+    return "rendered"
+
+
 def group_compatible_exposures(frames: list[AnalyzedFrame]) -> list[ExposureGroup]:
-    """Group compatible science light frames by sensor config and sky pointing."""
+    """Group compatible science light frames by sensor config, channel count, processing stage, and sky pointing."""
     light_roles = {"raw_light", "calibrated_light", "registered_light", "stacked_linear", "rendered_image"}
     candidates = [f for f in frames if f.classification.role in light_roles and not f.is_duplicate]
 
@@ -301,6 +317,8 @@ def group_compatible_exposures(frames: list[AnalyzedFrame]) -> list[ExposureGrou
     for frame in candidates:
         m = frame.metadata
         fmt = frame.validation.detected_format
+        ch = int(frame.validation.channels or 1)
+        bucket = _stage_bucket(frame.classification.role)
         matched_group: Optional[ExposureGroup] = None
 
         # Dynamic pointing threshold: half the FOV if known, else 1.0 deg
@@ -311,6 +329,10 @@ def group_compatible_exposures(frames: list[AnalyzedFrame]) -> list[ExposureGrou
 
         for grp in groups:
             if grp.source_format != fmt:
+                continue
+            if grp.channels != ch:
+                continue
+            if grp.stage_bucket != bucket:
                 continue
             if (grp.instrument or "") != (m.instrument or ""):
                 continue
@@ -350,6 +372,8 @@ def group_compatible_exposures(frames: list[AnalyzedFrame]) -> list[ExposureGrou
                 y_binning=m.y_binning,
                 mean_ra_deg=m.ra_deg,
                 mean_dec_deg=m.dec_deg,
+                channels=ch,
+                stage_bucket=bucket,
                 frame_ids=[frame.file_id],
             )
             groups.append(grp)

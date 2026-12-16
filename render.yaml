@@ -17,11 +17,11 @@ services:
       - key: SIRIL_EXECUTABLE
         value: /usr/bin/siril-cli
       - key: SIRIL_TIMEOUT_SECONDS
-        value: "600"
+        value: "3600"
       - key: GRAXPERT_TIMEOUT_SECONDS
-        value: "600"
+        value: "3600"
       - key: JOB_TIMEOUT_SECONDS
-        value: "600"
+        value: "0"
       - key: GRAXPERT_EXECUTABLE
         value: ""
       - key: GRAXPERT_GPU

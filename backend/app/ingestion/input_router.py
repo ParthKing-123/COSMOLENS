@@ -71,13 +71,18 @@ def route_project_inputs(
     else:
         candidate_groups = groups
 
-    # Pick explicit or largest compatible group
+    # Pick explicit group or prefer largest raw-exposure group over intermediate/drizzle caches
+    stage_priority = {"raw": 3, "rendered": 2, "stacked": 1, "preprocessed": 0}
     chosen: ExposureGroup
     if selected_group_id:
         matches = [g for g in candidate_groups if g.group_id == selected_group_id]
-        chosen = matches[0] if matches else max(candidate_groups, key=lambda g: len(g.frame_ids))
+        chosen = (
+            matches[0]
+            if matches
+            else max(candidate_groups, key=lambda g: (stage_priority.get(g.stage_bucket, 0), len(g.frame_ids)))
+        )
     else:
-        chosen = max(candidate_groups, key=lambda g: len(g.frame_ids))
+        chosen = max(candidate_groups, key=lambda g: (stage_priority.get(g.stage_bucket, 0), len(g.frame_ids)))
 
     requires_selection = len(candidate_groups) > 1 and not selected_group_id
     if len(candidate_groups) > 1:

@@ -223,3 +223,44 @@ def test_real_wizard_nebula_and_masters_if_present() -> None:
     assert compat.apply_flat is True
     assert compat.apply_bias_to_lights is False
     assert any("Bias" in w or "double" in w.lower() for w in compat.warnings)
+
+
+def test_raw_cfa_lights_not_mixed_with_drizztmp_registered_3d_frames(tmp_path: Path) -> None:
+    """Intermediate drizztmp/ RGB frames with copied BAYERPAT must never mix with raw 2D CFA lights."""
+    raw_frames = []
+    for i in range(3):
+        p = tmp_path / f"2026-07-02_light_{i:04d}.fits"
+        hdr = fits.Header(
+            {
+                "INSTRUME": "ZWO ASI533MC Pro",
+                "EXPTIME": 60.0,
+                "BAYERPAT": "RGGB",
+                "RA": 23.47,
+                "DEC": 30.65,
+                "OBJECT": "M33",
+            }
+        )
+        fits.PrimaryHDU(np.zeros((128, 128), dtype=np.uint16), header=hdr).writeto(p)
+        raw_frames.append(_analyze_path(p, f"raw_{i}", f"M33/{p.name}"))
+
+    drizzle_frames = []
+    for i in range(4):
+        p = tmp_path / f"hashed_r_M33_{i:05d}.fit"
+        hdr = fits.Header(
+            {
+                "INSTRUME": "ZWO ASI533MC Pro",
+                "EXPTIME": 60.0,
+                "BAYERPAT": "RGGB",
+                "RA": 23.47,
+                "DEC": 30.65,
+                "OBJECT": "M33",
+            }
+        )
+        fits.PrimaryHDU(np.zeros((3, 128, 128), dtype=np.uint8), header=hdr).writeto(p)
+        drizzle_frames.append(_analyze_path(p, f"driz_{i}", f"drizztmp/r_M33_{i:05d}.fit"))
+
+    decision = route_project_inputs([*raw_frames, *drizzle_frames])
+    assert decision.selected_group is not None
+    assert decision.selected_group.stage_bucket == "raw"
+    assert decision.selected_group.channels == 1
+    assert len(decision.selected_group.frame_ids) == 3

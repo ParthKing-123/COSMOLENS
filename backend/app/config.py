@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     storage_root: Path = Field(default=REPO_ROOT / "storage", alias="STORAGE_ROOT")
 
     siril_executable: str = Field(default="", alias="SIRIL_EXECUTABLE")
-    siril_timeout_seconds: int = Field(default=600, alias="SIRIL_TIMEOUT_SECONDS")
+    siril_timeout_seconds: int = Field(default=3600, alias="SIRIL_TIMEOUT_SECONDS")
     siril_max_concurrent_jobs: int = Field(default=1, alias="SIRIL_MAX_CONCURRENT_JOBS")
 
     graxpert_executable: str = Field(default="", alias="GRAXPERT_EXECUTABLE")
@@ -53,7 +53,7 @@ class Settings(BaseSettings):
         default="", alias="GRAXPERT_DENOISE_MODEL_VERSION"
     )
     graxpert_batch_size: int = Field(default=2, alias="GRAXPERT_BATCH_SIZE")
-    graxpert_timeout_seconds: int = Field(default=600, alias="GRAXPERT_TIMEOUT_SECONDS")
+    graxpert_timeout_seconds: int = Field(default=3600, alias="GRAXPERT_TIMEOUT_SECONDS")
 
     astrometry_api_key: str = Field(default="", alias="ASTROMETRY_API_KEY")
     astrometry_base_url: str = Field(
@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     max_concurrent_jobs: int = Field(default=1, alias="MAX_CONCURRENT_JOBS")
     upload_chunk_size_mb: int = Field(default=8, alias="UPLOAD_CHUNK_SIZE_MB")
     max_rendered_dim: int = Field(default=0, alias="MAX_RENDERED_DIM")
-    job_timeout_seconds: int = Field(default=600, alias="JOB_TIMEOUT_SECONDS")
+    job_timeout_seconds: int = Field(default=0, alias="JOB_TIMEOUT_SECONDS")
 
     quality_gate_max_retries: int = Field(default=3, alias="QUALITY_GATE_MAX_RETRIES")
 
