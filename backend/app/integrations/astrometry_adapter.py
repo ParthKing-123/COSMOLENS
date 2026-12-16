@@ -43,7 +43,7 @@ class AstrometryAdapter:
         self, fits_path: Path, width: int, height: int
     ) -> Optional[PlateSolveResult]:
         try:
-            with fits.open(fits_path, memmap=True) as hdul:
+            with fits.open(fits_path, memmap=True, do_not_scale_image_data=True) as hdul:
                 hdr = hdul[0].header
                 if not all(k in hdr for k in ("CTYPE1", "CTYPE2", "CRVAL1", "CRVAL2")):
                     return None

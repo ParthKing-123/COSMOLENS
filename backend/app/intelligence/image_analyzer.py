@@ -185,6 +185,27 @@ def analyze_image(
     grad_span = float(np.percentile(sky_bg_vals, 95) - np.percentile(sky_bg_vals, 5))
     grad_delta_sigma = grad_span / max(robust_sigma, 1e-6)
 
+    sat_pct = round(100.0 * float(np.mean(masks.saturated_mask)), 4)
+
+    # Upsample masks back to original full resolution if analysis was downscaled
+    if (wh, ww) != (orig_h, orig_w):
+        import cv2
+        from app.intelligence.structure_masks import StructureMasks
+
+        def _up(m: np.ndarray) -> np.ndarray:
+            return cv2.resize(m.astype(np.uint8), (orig_w, orig_h), interpolation=cv2.INTER_NEAREST) > 0
+
+        masks = StructureMasks(
+            star_mask=_up(masks.star_mask),
+            extended_object_mask=_up(masks.extended_object_mask),
+            background_sky_mask=_up(masks.background_sky_mask),
+            saturated_mask=_up(masks.saturated_mask),
+            combined_protect_mask=_up(masks.combined_protect_mask),
+            object_coverage=masks.object_coverage,
+            background_coverage=masks.background_coverage,
+            structure_confidence=masks.structure_confidence,
+        )
+
     if grad_delta_sigma < 2.0:
         gradient_strength = "low"
     elif grad_delta_sigma < 7.0:
@@ -208,8 +229,6 @@ def analyze_image(
         bg_avail = "medium"
     else:
         bg_avail = "low"
-
-    sat_pct = round(100.0 * float(np.mean(masks.saturated_mask)), 4)
 
     if not is_linear:
         state = "rendered_rgb"

@@ -83,7 +83,7 @@ def _classical_linear_denoise(image_chw: np.ndarray, strength: float, protect_ma
 
 
 def _read_fits_array(path: Path) -> tuple[np.ndarray, Any]:
-    with fits.open(path, memmap=True) as hdul:
+    with fits.open(path, memmap=False) as hdul:
         for hdu in hdul:
             if hdu.data is not None and hdu.data.ndim >= 2:
                 arr = np.asarray(hdu.data, dtype=np.float32)

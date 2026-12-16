@@ -100,7 +100,7 @@ def evaluate_models_on_test_pairs(
         if not low_p.exists() or not high_p.exists():
             continue
 
-        with fits.open(low_p, memmap=True) as h1, fits.open(high_p, memmap=True) as h2:
+        with fits.open(low_p, memmap=False) as h1, fits.open(high_p, memmap=False) as h2:
             noisy = np.asarray(h1[0].data, dtype=np.float32)
             ref = np.asarray(h2[0].data, dtype=np.float32)
 
@@ -125,7 +125,7 @@ def evaluate_models_on_test_pairs(
         if gx_avail:
             gx_res = gx.denoise(low_p, tdir / "_eval_gx_denoise", strength=0.35)
             if gx_res.success and gx_res.output_fits:
-                with fits.open(gx_res.output_fits, memmap=True) as hg:
+                with fits.open(gx_res.output_fits, memmap=False) as hg:
                     gx_arr = np.asarray(hg[0].data, dtype=np.float32)
                 entry["graxpert"] = {
                     "available": True,

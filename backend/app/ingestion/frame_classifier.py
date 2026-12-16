@@ -88,7 +88,7 @@ def _sample_fits_stats(path: Path) -> Optional[dict[str, float]]:
     try:
         from astropy.io import fits
 
-        with fits.open(path, memmap=True) as hdul:
+        with fits.open(path, memmap=True, do_not_scale_image_data=True) as hdul:
             for hdu in hdul:
                 if hdu.data is not None and hdu.data.ndim >= 2:
                     arr = hdu.data

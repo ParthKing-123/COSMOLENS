@@ -190,7 +190,7 @@ class GraXpertAdapter:
             try:
                 from astropy.io import fits
 
-                with fits.open(bg_model, memmap=True) as hdul:
+                with fits.open(bg_model, memmap=False) as hdul:
                     arr = np.asarray(hdul[0].data, dtype=np.float32)
                     if arr.ndim == 3:
                         arr = arr[0]

@@ -105,7 +105,7 @@ class SirilAdapter:
         try:
             from astropy.io import fits
 
-            with fits.open(path, memmap=True) as hdul:
+            with fits.open(path, memmap=False) as hdul:
                 hdu = None
                 for candidate in hdul:
                     if candidate.data is not None and candidate.data.ndim >= 2:

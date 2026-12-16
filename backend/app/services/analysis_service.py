@@ -112,7 +112,7 @@ def _ensure_preview_artifact(
         if ref_frame.validation.detected_format == "fits":
             from astropy.io import fits
 
-            with fits.open(ref_frame.path, memmap=True) as hdul:
+            with fits.open(ref_frame.path, memmap=False) as hdul:
                 for hdu in hdul:
                     if hdu.data is not None and hdu.data.ndim >= 2:
                         arr = hdu.data

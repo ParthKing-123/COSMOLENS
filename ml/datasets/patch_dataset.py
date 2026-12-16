@@ -26,7 +26,7 @@ def compute_shared_normalization(noisy_chw: np.ndarray) -> tuple[float, float]:
 
 
 def _load_fits_chw(path: Path) -> np.ndarray:
-    with fits.open(path, memmap=True) as hdul:
+    with fits.open(path, memmap=False) as hdul:
         for hdu in hdul:
             if hdu.data is not None and hdu.data.ndim >= 2:
                 arr = np.asarray(hdu.data, dtype=np.float32)
