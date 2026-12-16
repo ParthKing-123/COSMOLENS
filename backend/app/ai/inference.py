@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
-import torch
 
 from app.ai.model_registry import ModelRegistry
-from app.ai.tiled_inference import run_tiled_residual_inference
 from app.config import Settings, get_settings
+
+if TYPE_CHECKING:
+    import torch
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
@@ -19,18 +20,19 @@ if str(REPO_ROOT) not in sys.path:
 
 
 class CustomUNetInferenceEngine:
-    """Loads validated Residual U-Net weights safely and caches the model across tiles."""
+    """Loads validated Residual U-Net weights lazily so PyTorch stays unloaded when disabled."""
 
     def __init__(self, settings: Optional[Settings] = None) -> None:
         self.settings = settings or get_settings()
         self.registry = ModelRegistry(self.settings)
-        self._cached_model: Optional[torch.nn.Module] = None
+        self._cached_model: Any = None
         self._cached_ckpt: Optional[str] = None
 
-    def _load_model(self, ckpt_path: Path) -> torch.nn.Module:
+    def _load_model(self, ckpt_path: Path) -> "torch.nn.Module":
         if self._cached_model is not None and self._cached_ckpt == str(ckpt_path):
             return self._cached_model
 
+        import torch
         from ml.models.residual_unet import ResidualUNet
 
         entry = self.registry.get_entry()
@@ -62,6 +64,9 @@ class CustomUNetInferenceEngine:
         ready, detail = self.registry.is_ready_for_inference()
         if not ready:
             raise RuntimeError(f"Custom Residual U-Net unavailable: {detail}")
+
+        import torch
+        from app.ai.tiled_inference import run_tiled_residual_inference
 
         ckpt_path = Path(detail)
         model = self._load_model(ckpt_path)

@@ -134,3 +134,92 @@ def test_api_health_capabilities_and_chunked_upload_and_rendered_pipeline(tmp_pa
         # Cleanup project
         del_r = client.delete(f"/api/v1/projects/{project_id}")
         assert del_r.status_code == 200
+
+
+def test_png_single_and_multi_jpeg_route_f_pipeline(tmp_path: Path) -> None:
+    """Verify Route E (single PNG) and Route F (multiple aligned JPEGs) end-to-end."""
+    settings = get_settings()
+    rng = np.random.default_rng(99)
+    yy, xx = np.mgrid[:256, :256]
+    base_stars = np.zeros((256, 256, 3), dtype=np.float32)
+    for _ in range(30):
+        sx, sy = rng.uniform(24, 232), rng.uniform(24, 170)
+        star = 190.0 * np.exp(-(((xx - sx) ** 2 + (yy - sy) ** 2) / (2.0 * 1.4**2)))
+        base_stars += star[..., np.newaxis]
+
+    # 1. Single PNG (Route E)
+    png_arr = np.clip(22.0 + base_stars + rng.normal(0, 5, (256, 256, 3)), 0, 255).astype(np.uint8)
+    png_path = tmp_path / "astro_capture.png"
+    Image.fromarray(png_arr, mode="RGB").save(png_path, format="PNG")
+
+    with TestClient(app) as client:
+        p1 = client.post(
+            "/api/v1/projects",
+            json={"name": "PNG Single Test", "input_mode": "single", "processing_preference": "auto"},
+        )
+        assert p1.status_code == 201
+        pid1 = p1.json()["project_id"]
+        try:
+            with png_path.open("rb") as fh:
+                up = client.post(
+                    f"/api/v1/projects/{pid1}/files",
+                    data={"relative_path": "astro_capture.png", "role": "auto"},
+                    files={"file": ("astro_capture.png", fh, "image/png")},
+                )
+                assert up.status_code == 200
+                assert up.json()[0]["detected_format"] == "png"
+                assert up.json()[0]["classified_role"] == "rendered_image"
+
+            an1 = client.post(f"/api/v1/projects/{pid1}/analyze").json()
+            assert an1["selected_processing_route"] == "route_e_single_rendered"
+
+            job1 = client.post(
+                f"/api/v1/projects/{pid1}/process",
+                json={"processing_preference": "auto", "plate_solving": "disabled"},
+            ).json()["job_id"]
+            assert process_single_job(job1, settings=settings) == "completed"
+            rep1 = client.get(f"/api/v1/projects/{pid1}/report").json()
+            assert rep1["input_format"] == "png"
+            assert rep1["processing_route"] == "route_e_single_rendered"
+        finally:
+            client.delete(f"/api/v1/projects/{pid1}")
+
+        # 2. Multiple JPEGs (Route F)
+        p2 = client.post(
+            "/api/v1/projects",
+            json={"name": "Multi JPEG Folder Test", "input_mode": "folder", "processing_preference": "auto"},
+        )
+        assert p2.status_code == 201
+        pid2 = p2.json()["project_id"]
+        try:
+            for idx in range(3):
+                frame_arr = np.clip(
+                    24.0 + np.roll(base_stars, shift=idx * 2, axis=1) + rng.normal(0, 6, (256, 256, 3)),
+                    0,
+                    255,
+                ).astype(np.uint8)
+                jp = tmp_path / f"burst_{idx}.jpg"
+                Image.fromarray(frame_arr, mode="RGB").save(jp, format="JPEG")
+                with jp.open("rb") as fh:
+                    up = client.post(
+                        f"/api/v1/projects/{pid2}/files",
+                        data={"relative_path": f"burst/{jp.name}", "role": "auto"},
+                        files={"file": (jp.name, fh, "image/jpeg")},
+                    )
+                    assert up.status_code == 200
+
+            an2 = client.post(f"/api/v1/projects/{pid2}/analyze").json()
+            assert an2["selected_processing_route"] == "route_f_multi_rendered"
+            assert an2["file_inventory"]["light_frame_count"] == 3
+
+            job2 = client.post(
+                f"/api/v1/projects/{pid2}/process",
+                json={"processing_preference": "auto", "plate_solving": "disabled"},
+            ).json()["job_id"]
+            assert process_single_job(job2, settings=settings) == "completed"
+            rep2 = client.get(f"/api/v1/projects/{pid2}/report").json()
+            assert rep2["processing_route"] == "route_f_multi_rendered"
+            assert rep2["exposure_counts"]["accepted"] == 3
+        finally:
+            client.delete(f"/api/v1/projects/{pid2}")
+

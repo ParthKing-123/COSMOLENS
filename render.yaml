@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: cosmolens-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: APP_NAME
+        value: CosmoLens
+      - key: APP_ENV
+        value: production
+      - key: STORAGE_ROOT
+        value: /tmp/cosmolens_storage
+      - key: DATABASE_URL
+        value: sqlite:////tmp/cosmolens_storage/cosmolens.db
+      - key: SIRIL_EXECUTABLE
+        value: /usr/bin/siril-cli
+      - key: SIRIL_TIMEOUT_SECONDS
+        value: "1800"
+      - key: GRAXPERT_EXECUTABLE
+        value: ""
+      - key: GRAXPERT_GPU
+        value: "false"
+      - key: ASTROMETRY_API_KEY
+        sync: false
+      - key: ASTROMETRY_BASE_URL
+        value: https://nova.astrometry.net
+      - key: ASTROMETRY_TIMEOUT_SECONDS
+        value: "180"
+      - key: CUSTOM_MODEL_ENABLED
+        value: "false"
+      - key: CUSTOM_MODEL_DEVICE
+        value: cpu
+      - key: MAX_FILE_SIZE_MB
+        value: "128"
+      - key: MAX_PROJECT_SIZE_GB
+        value: "1"
+      - key: MAX_CONCURRENT_JOBS
+        value: "1"
+      - key: MAX_RENDERED_DIM
+        value: "2560"
+      - key: QUALITY_GATE_MAX_RETRIES
+        value: "3"

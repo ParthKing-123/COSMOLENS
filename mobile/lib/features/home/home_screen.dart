@@ -11,6 +11,7 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final projectsAsync = ref.watch(projectsProvider);
+    final backendUrl = ref.watch(appSettingsProvider).backendUrl;
 
     return Scaffold(
       body: SafeArea(
@@ -176,7 +177,7 @@ class HomeScreen extends ConsumerWidget {
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
-                      'Backend unreachable (${ref.read(appSettingsProvider).backendUrl}). Check Settings or start the FastAPI server.',
+                      'Backend unreachable ($backendUrl). Check Settings or start the FastAPI server.',
                       style: const TextStyle(fontSize: 12, color: CosmoColors.warning),
                     ),
                   ),

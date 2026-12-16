@@ -15,6 +15,8 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late TextEditingController _urlCtrl;
   Map<String, dynamic>? _capabilities;
+  String? _connectionError;
+  bool _testing = false;
   int _localUsageBytes = 0;
 
   @override
@@ -32,11 +34,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _checkBackend() async {
+    setState(() {
+      _testing = true;
+      _connectionError = null;
+    });
     try {
       final caps = await ref.read(apiServiceProvider).getCapabilities();
-      if (mounted) setState(() => _capabilities = caps);
-    } catch (_) {
-      if (mounted) setState(() => _capabilities = null);
+      if (mounted) {
+        setState(() {
+          _capabilities = caps;
+          _connectionError = null;
+          _testing = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _capabilities = null;
+          _connectionError = e.toString();
+          _testing = false;
+        });
+      }
     }
   }
 
@@ -77,11 +95,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Row(
                     children: [
                       ElevatedButton(
-                        onPressed: () async {
-                          await notifier.setBackendUrl(_urlCtrl.text);
-                          await _checkBackend();
-                        },
-                        child: const Text('Save & Test'),
+                        onPressed: _testing
+                            ? null
+                            : () async {
+                                await notifier.setBackendUrl(_urlCtrl.text);
+                                await _checkBackend();
+                                await ref.read(projectsProvider.notifier).refresh();
+                              },
+                        child: Text(_testing ? 'Testing...' : 'Save & Test'),
                       ),
                       const SizedBox(width: 12),
                       Text(
@@ -93,6 +114,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ],
                   ),
+                  if (_connectionError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Connection error: $_connectionError',
+                      style: const TextStyle(fontSize: 11, color: CosmoColors.warning),
+                    ),
+                  ],
                   if (_capabilities != null) ...[
                     const SizedBox(height: 10),
                     Builder(builder: (_) {

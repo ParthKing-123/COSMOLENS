@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.vscode
+.pytest_cache
+__pycache__
+*.pyc
+Dataset
+mobile
+storage
+docs
+ml/artifacts
+ml/checkpoints/*.pt
+ml/checkpoints/*.pth
+ml/checkpoints/*.safetensors
+backend/.venv
+backend/tests

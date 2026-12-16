@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     max_project_size_gb: float = Field(default=4.0, alias="MAX_PROJECT_SIZE_GB")
     max_concurrent_jobs: int = Field(default=1, alias="MAX_CONCURRENT_JOBS")
     upload_chunk_size_mb: int = Field(default=8, alias="UPLOAD_CHUNK_SIZE_MB")
+    max_rendered_dim: int = Field(default=0, alias="MAX_RENDERED_DIM")
 
     quality_gate_max_retries: int = Field(default=3, alias="QUALITY_GATE_MAX_RETRIES")
 

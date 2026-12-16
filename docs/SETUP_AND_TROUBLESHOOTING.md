@@ -62,3 +62,16 @@ flutter run --dart-define=COSMOLENS_API_URL=http://10.0.2.2:8000
 - **Astrometry authentication failure:** Verify `ASTROMETRY_API_KEY` in `.env` (never placed in the mobile app) and confirm user plate-solving consent is enabled in Settings.
 - **Insufficient disk space:** A 40-exposure FITS stack expands temporarily to ~10–12× raw size during 32-bit Siril calibration/debayering. Keep at least 15 GB free and delete unused old projects via Project History.
 - **GPU unavailability:** On CPU-only systems (`torch.cuda.is_available() == False`), keep `CUSTOM_MODEL_DEVICE=cpu` and `GRAXPERT_GPU=false`.
+
+---
+
+## 5. Free Cloud Deployment on Render (`render.yaml`)
+
+1. Push the repository to GitHub (includes `Dockerfile`, `start.sh`, `render.yaml`, `.dockerignore`, and `backend/requirements-render.txt`).
+2. In the Render Dashboard, select **New +** → **Blueprint** (or **New + → Web Service → Docker**) and connect `ParthKing-123/COSMOLENS` (`main`).
+3. Render automatically reads `render.yaml` (`plan: free`, `runtime: docker`, `healthCheckPath: /api/v1/health`). Provide `ASTROMETRY_API_KEY` when prompted (leave blank if unused).
+4. Once live, copy your `https://<service>.onrender.com` URL into **CosmoLens Settings → Backend URL** on your phone.
+
+### Free-Tier Caveats
+- **512 MB RAM ceiling:** Ideal for smartphone **JPEG/PNG** processing (`MAX_RENDERED_DIM=2560` keeps memory bounded, and PyTorch stays lazy-unloaded when `CUSTOM_MODEL_ENABLED=false`). Multi-frame `3008×3008` FITS stacking requires more than 512 MB RAM and should be run on your local Windows backend.
+- **Ephemeral `/tmp` storage & cold starts:** Free Render services sleep after 15 minutes of inactivity (first request takes ~30–50s to wake) and wipe `/tmp/cosmolens_storage` on restart/redeploy. Download your processed outputs right after processing.

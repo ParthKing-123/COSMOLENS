@@ -11,8 +11,8 @@ class ApiService {
         _dio = Dio(
           BaseOptions(
             baseUrl: _normalizeUrl(baseUrl),
-            connectTimeout: const Duration(seconds: 15),
-            receiveTimeout: const Duration(seconds: 120),
+            connectTimeout: const Duration(seconds: 60),
+            receiveTimeout: const Duration(seconds: 180),
             sendTimeout: const Duration(minutes: 10),
           ),
         );
@@ -26,8 +26,8 @@ class ApiService {
     _dio = Dio(
       BaseOptions(
         baseUrl: _baseUrl,
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 120),
+        connectTimeout: const Duration(seconds: 60),
+        receiveTimeout: const Duration(seconds: 180),
         sendTimeout: const Duration(minutes: 10),
       ),
     );

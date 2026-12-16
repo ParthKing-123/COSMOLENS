@@ -23,10 +23,12 @@ class RenderedPipelineResult:
     operations: list[str] = field(default_factory=list)
 
 
-def load_rendered_rgb(path: Path) -> np.ndarray:
+def load_rendered_rgb(path: Path, max_dim: int = 0) -> np.ndarray:
     """Load JPEG/PNG with consistent EXIF orientation transpose in RGB uint8."""
     with Image.open(path) as img:
         oriented = ImageOps.exif_transpose(img)
+        if max_dim > 0 and max(oriented.size) > max_dim:
+            oriented.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
         if oriented.mode == "RGBA":
             bg = Image.new("RGB", oriented.size, (0, 0, 0))
             bg.paste(oriented, mask=oriented.split()[3])
@@ -75,6 +77,7 @@ def run_rendered_pipeline(
     *,
     denoise_strength: float = 0.4,
     background_strength: float = 0.5,
+    max_dim: int = 0,
 ) -> RenderedPipelineResult:
     """
     Conservative rendered-domain restoration for JPEG/PNG inputs.
@@ -85,7 +88,7 @@ def run_rendered_pipeline(
     ]
     operations: list[str] = ["EXIF orientation normalization"]
 
-    images = [load_rendered_rgb(p) for p in input_paths]
+    images = [load_rendered_rgb(p, max_dim=max_dim) for p in input_paths]
     base_rgb = images[0]
 
     # Route F: conservative ECC/ORB alignment if multiple JPEGs of matching size are provided
@@ -151,16 +154,17 @@ def run_rendered_pipeline(
     bg_corrected = np.clip(work_f - bg_est * sky_blend, 0.0, 255.0).astype(np.uint8)
     operations.append("Masked low-frequency sky gradient correction")
 
-    # OpenCV Non-Local Means baseline denoising (conservative strength)
-    h_lum = max(1.5, min(10.0, 2.0 + 7.0 * float(denoise_strength)))
-    h_col = max(1.5, min(10.0, 2.0 + 6.0 * float(denoise_strength)))
+    # OpenCV Non-Local Means baseline denoising (conservative strength, bounded search window for large phone photos)
+    h_lum = max(1.5, min(9.0, 2.0 + 6.5 * float(denoise_strength)))
+    h_col = max(1.5, min(9.0, 2.0 + 5.5 * float(denoise_strength)))
+    search_win = 15 if max(h, w) > 2000 else 21
     denoised = cv2.fastNlMeansDenoisingColored(
         bg_corrected,
         None,
         h=h_lum,
         hColor=h_col,
         templateWindowSize=7,
-        searchWindowSize=21,
+        searchWindowSize=search_win,
     )
     operations.append(f"OpenCV Non-Local Means denoising (h={h_lum:.1f})")
 

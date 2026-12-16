@@ -220,7 +220,11 @@ def execute_processing_pipeline(
                 total_group_frames,
             )
 
-        base_rgb = load_rendered_rgb(ref_frame.path)
+        base_rgb = load_rendered_rgb(ref_frame.path, max_dim=cfg.max_rendered_dim)
+        if cfg.max_rendered_dim > 0 and max(ref_frame.metadata.width or 0, ref_frame.metadata.height or 0) > cfg.max_rendered_dim:
+            all_warnings.append(
+                f"Working resolution capped at {cfg.max_rendered_dim}px (MAX_RENDERED_DIM) to fit server RAM limits."
+            )
         orig_preview_path = output_dir / "original_preview.png"
         Image.fromarray(base_rgb, mode="RGB").save(orig_preview_path, format="PNG")
         add_artifact("original_preview", orig_preview_path, "image/png")
@@ -272,6 +276,7 @@ def execute_processing_pipeline(
                 [f.path for f in group_frames],
                 denoise_strength=strength,
                 background_strength=plan.background_strength,
+                max_dim=cfg.max_rendered_dim,
             )
             return r_res.restored_rgb.astype(np.float32), "rendered_masked_bg_and_opencv_nlm"
 

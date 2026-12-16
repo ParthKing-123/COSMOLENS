@@ -166,13 +166,14 @@ def get_capabilities(settings: Settings = Depends(get_settings)) -> dict:
     entry = registry.get_entry()
 
     device = "cpu"
-    try:
-        import torch
+    if settings.custom_model_enabled:
+        try:
+            import torch
 
-        if torch.cuda.is_available():
-            device = "cuda"
-    except Exception:
-        pass
+            if torch.cuda.is_available():
+                device = "cuda"
+        except Exception:
+            pass
 
     return {
         "siril": {
