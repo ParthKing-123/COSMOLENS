@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
@@ -120,17 +121,24 @@ def run_quality_gated_restoration(
     is_linear: bool = True,
     max_retries: int = 3,
     thresholds: Optional[QualityGateThresholds] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> QualityGateLoopResult:
     """
     Execute candidate restoration with progressive conservative strength reduction on gate failure,
     rolling back to the pre-restoration baseline if no candidate passes.
     """
+    effective_thresholds = thresholds or (
+        QualityGateThresholds() if is_linear else QualityGateThresholds(max_relative_flux_deviation_pct=25.0)
+    )
     verdict_history: list[dict] = []
     warnings: list[str] = []
     strength = float(initial_strength)
     attempts = 0
 
     for attempt in range(max_retries + 1):
+        if deadline_monotonic is not None and attempt > 0 and time.monotonic() >= deadline_monotonic:
+            warnings.append("Stopped quality gate retries to stay within the configured max job timeout.")
+            break
         attempts += 1
         candidate, method_name = restore_fn(strength)
         metrics = evaluate_restoration_metrics(
@@ -140,7 +148,7 @@ def run_quality_gated_restoration(
             sky_mask=sky_mask,
             is_linear=is_linear,
         )
-        verdict = evaluate_quality_gate(metrics, thresholds=thresholds)
+        verdict = evaluate_quality_gate(metrics, thresholds=effective_thresholds)
         verdict_history.append(
             {
                 "attempt": attempts,

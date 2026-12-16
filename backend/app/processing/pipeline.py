@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import shutil
+import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -25,7 +28,11 @@ from app.integrations.siril_adapter import SirilAdapter
 from app.intelligence.decision_engine import AdaptiveProcessingPlan, build_adaptive_plan
 from app.intelligence.image_analyzer import analyze_image
 from app.processing.background import extract_background_classical
-from app.processing.rendered_pipeline import load_rendered_rgb, run_rendered_pipeline
+from app.processing.rendered_pipeline import (
+    enhance_rendered_image,
+    estimate_sky_and_foreground_masks,
+    prepare_rendered_base,
+)
 from app.processing.stretching import (
     linear_to_display_rgb,
     save_display_exports,
@@ -46,6 +53,33 @@ class PipelineOutput:
     decisions: list[dict[str, Any]] = field(default_factory=list)
     identified_target: Optional[str] = None
     warnings: list[str] = field(default_factory=list)
+
+
+def _archive_processed_outputs(
+    cfg: Settings,
+    project_name: str,
+    job_id: str,
+    artifacts: list[dict[str, Any]],
+    warnings: list[str],
+) -> Optional[Path]:
+    """Copy final processed images (PNG, JPEG, TIFF, FITS) and report to Dataset/processed images."""
+    try:
+        dest_root = cfg.resolved_processed_images_dir()
+        dest_root.mkdir(parents=True, exist_ok=True)
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", (project_name or "project").strip()).strip("._-")
+        if not safe_name:
+            safe_name = "project"
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        run_dir = dest_root / f"{stamp}_{safe_name[:40]}_{job_id[:8]}"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        for art in artifacts:
+            src = Path(art["file_path"])
+            if src.exists() and src.is_file():
+                shutil.copy2(src, run_dir / src.name)
+        return run_dir
+    except Exception as exc:
+        warnings.append(f"Could not archive outputs to processed images folder: {exc}")
+        return None
 
 
 def _classical_linear_denoise(image_chw: np.ndarray, strength: float, protect_mask: Optional[np.ndarray]) -> np.ndarray:
@@ -150,12 +184,19 @@ def execute_processing_pipeline(
     report_path = cfg.reports_dir / f"{project_id}_{job_id}_report.json"
     workspace.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
+    job_deadline = time.monotonic() + max(60, int(cfg.job_timeout_seconds))
 
     def check_cancel() -> None:
         if cancel_check and cancel_check():
             siril.cancel_process(job_id)
             graxpert.cancel_process(job_id)
             raise JobCancelledError("Job cancelled by user.")
+        if time.monotonic() > job_deadline:
+            siril.cancel_process(job_id)
+            graxpert.cancel_process(job_id)
+            raise TimeoutError(
+                f"Processing exceeded the {cfg.job_timeout_seconds}s maximum job timeout."
+            )
 
     def report_stage(
         stage: str,
@@ -238,7 +279,11 @@ def execute_processing_pipeline(
                 total_group_frames,
             )
 
-        base_rgb = load_rendered_rgb(ref_frame.path, max_dim=cfg.max_rendered_dim)
+        work_rgb, base_rgb, base_warns, base_ops = prepare_rendered_base(
+            [f.path for f in group_frames],
+            max_dim=cfg.max_rendered_dim,
+        )
+        all_warnings.extend(base_warns)
         if cfg.max_rendered_dim > 0 and max(ref_frame.metadata.width or 0, ref_frame.metadata.height or 0) > cfg.max_rendered_dim:
             all_warnings.append(
                 f"Working resolution capped at {cfg.max_rendered_dim}px (MAX_RENDERED_DIM) to fit server RAM limits."
@@ -249,12 +294,13 @@ def execute_processing_pipeline(
 
         # Optional plate solving on rendered image only when stars exist & consented
         report_stage("identifying_objects", "Checking stellar field and plate-solving eligibility")
-        chars_init, masks_init = analyze_image(base_rgb, is_linear=False)
+        chars_init, masks_init = analyze_image(work_rgb, is_linear=False)
+        sky_mask_r, fg_mask_r = estimate_sky_and_foreground_masks(work_rgb)
         ps_result = PlateSolveResult(solved=False, source="skipped")
         simbad_result = SimbadIdentificationResult(identified=False)
         if chars_init.star_count >= 12 and plate_solving_enabled:
             ps_result = astrometry.solve(
-                image_array=np.transpose(base_rgb, (2, 0, 1)).astype(np.float32),
+                image_array=np.transpose(work_rgb, (2, 0, 1)).astype(np.float32),
                 meta=ref_frame.metadata,
                 width=chars_init.width,
                 height=chars_init.height,
@@ -287,16 +333,23 @@ def execute_processing_pipeline(
         decisions.append({"stage": "adaptive_plan", **plan.to_dict()})
 
         report_stage("applying_restoration", "Applying masked rendered-domain restoration")
-        baseline_rgb_f = base_rgb.astype(np.float32)
+        baseline_rgb_f = work_rgb.astype(np.float32)
+        last_ops: list[str] = []
 
         def _rendered_restore(strength: float) -> tuple[np.ndarray, str]:
-            r_res = run_rendered_pipeline(
-                [f.path for f in group_frames],
+            nonlocal last_ops
+            r_res = enhance_rendered_image(
+                work_rgb,
+                base_rgb=base_rgb,
                 denoise_strength=strength,
                 background_strength=plan.background_strength,
-                max_dim=cfg.max_rendered_dim,
+                sky_mask=sky_mask_r,
+                foreground_mask=fg_mask_r,
+                base_warnings=base_warns,
+                base_operations=base_ops,
             )
-            return r_res.restored_rgb.astype(np.float32), "rendered_masked_bg_and_opencv_nlm"
+            last_ops = r_res.operations
+            return r_res.restored_rgb.astype(np.float32), "rendered_sky_glow_and_protected_denoise"
 
         report_stage("validating_details", "Evaluating star retention and foreground integrity")
         gate = run_quality_gated_restoration(
@@ -304,14 +357,15 @@ def execute_processing_pipeline(
             _rendered_restore,
             initial_strength=plan.denoising_strength,
             protect_mask=masks_init.combined_protect_mask,
-            sky_mask=masks_init.background_sky_mask,
+            sky_mask=sky_mask_r,
             is_linear=False,
             max_retries=cfg.quality_gate_max_retries,
+            deadline_monotonic=job_deadline,
         )
         all_warnings.extend(gate.warnings)
         if gate.rolled_back:
             rollback_events.append("Rolled back rendered restoration to original image after quality gate rejection.")
-        algorithms_used.extend(["EXIF normalization", "Masked sky/foreground segmentation", gate.selected_method])
+        algorithms_used.extend(last_ops or ["EXIF normalization", "Masked sky/foreground segmentation", gate.selected_method])
 
         report_stage("preparing_final_image", "Saving rendered PNG/JPEG outputs and report")
         final_u8 = np.clip(np.round(gate.output_array), 0, 255).astype(np.uint8)
@@ -352,7 +406,7 @@ def execute_processing_pipeline(
             image_characterization=chars_init.to_dict(),
             adaptive_plan=plan.to_dict(),
             algorithms_used=algorithms_used,
-            model_used={"name": "opencv-fastNlMeansDenoisingColored", "version": cv2.__version__, "type": "classical"},
+            model_used={"name": "opencv-sky-restoration", "version": cv2.__version__, "type": "classical"},
             restoration_strength=gate.selected_strength,
             before_after_metrics=gate.final_metrics.to_dict(),
             validation_outcome={
@@ -368,6 +422,7 @@ def execute_processing_pipeline(
             output_path=report_path,
         )
         add_artifact("report_json", report_path, "application/json")
+        _archive_processed_outputs(cfg, project_name, job_id, artifacts, all_warnings)
         return PipelineOutput(
             artifacts=artifacts,
             report=report,
@@ -615,6 +670,7 @@ def execute_processing_pipeline(
         sky_mask=masks.background_sky_mask,
         is_linear=True,
         max_retries=cfg.quality_gate_max_retries,
+        deadline_monotonic=job_deadline,
     )
     all_warnings.extend(gate.warnings)
     if gate.rolled_back:
@@ -710,6 +766,7 @@ def execute_processing_pipeline(
         output_path=report_path,
     )
     add_artifact("report_json", report_path, "application/json")
+    _archive_processed_outputs(cfg, project_name, job_id, artifacts, all_warnings)
 
     return PipelineOutput(
         artifacts=artifacts,

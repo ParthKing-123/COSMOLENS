@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from functools import lru_cache
 from pathlib import Path
@@ -33,10 +34,14 @@ class Settings(BaseSettings):
         default=REPO_ROOT / "Dataset" / "Cosmothon_2026_Dataset",
         alias="DATASET_ROOT",
     )
+    processed_images_dir: Path = Field(
+        default=REPO_ROOT / "Dataset" / "processed images",
+        alias="PROCESSED_IMAGES_DIR",
+    )
     storage_root: Path = Field(default=REPO_ROOT / "storage", alias="STORAGE_ROOT")
 
     siril_executable: str = Field(default="", alias="SIRIL_EXECUTABLE")
-    siril_timeout_seconds: int = Field(default=1800, alias="SIRIL_TIMEOUT_SECONDS")
+    siril_timeout_seconds: int = Field(default=600, alias="SIRIL_TIMEOUT_SECONDS")
     siril_max_concurrent_jobs: int = Field(default=1, alias="SIRIL_MAX_CONCURRENT_JOBS")
 
     graxpert_executable: str = Field(default="", alias="GRAXPERT_EXECUTABLE")
@@ -48,7 +53,7 @@ class Settings(BaseSettings):
         default="", alias="GRAXPERT_DENOISE_MODEL_VERSION"
     )
     graxpert_batch_size: int = Field(default=2, alias="GRAXPERT_BATCH_SIZE")
-    graxpert_timeout_seconds: int = Field(default=1800, alias="GRAXPERT_TIMEOUT_SECONDS")
+    graxpert_timeout_seconds: int = Field(default=600, alias="GRAXPERT_TIMEOUT_SECONDS")
 
     astrometry_api_key: str = Field(default="", alias="ASTROMETRY_API_KEY")
     astrometry_base_url: str = Field(
@@ -65,6 +70,7 @@ class Settings(BaseSettings):
     max_concurrent_jobs: int = Field(default=1, alias="MAX_CONCURRENT_JOBS")
     upload_chunk_size_mb: int = Field(default=8, alias="UPLOAD_CHUNK_SIZE_MB")
     max_rendered_dim: int = Field(default=0, alias="MAX_RENDERED_DIM")
+    job_timeout_seconds: int = Field(default=600, alias="JOB_TIMEOUT_SECONDS")
 
     quality_gate_max_retries: int = Field(default=3, alias="QUALITY_GATE_MAX_RETRIES")
 
@@ -74,6 +80,10 @@ class Settings(BaseSettings):
 
     def resolved_dataset_root(self) -> Path:
         p = Path(self.dataset_root)
+        return p if p.is_absolute() else (REPO_ROOT / p).resolve()
+
+    def resolved_processed_images_dir(self) -> Path:
+        p = Path(self.processed_images_dir)
         return p if p.is_absolute() else (REPO_ROOT / p).resolve()
 
     def resolved_database_url(self) -> str:
@@ -108,6 +118,7 @@ class Settings(BaseSettings):
             self.workspaces_dir,
             self.outputs_dir,
             self.reports_dir,
+            self.resolved_processed_images_dir(),
         ):
             d.mkdir(parents=True, exist_ok=True)
 

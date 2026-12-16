@@ -26,6 +26,7 @@ def _extract_stars_and_photometry(
     *,
     max_stars: int = 120,
     aperture_r: float = 4.5,
+    threshold: Optional[float] = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Detect stars and measure background-subtracted circular aperture flux and local FWHM."""
     from astropy.stats import sigma_clipped_stats
@@ -35,7 +36,7 @@ def _extract_stars_and_photometry(
     arr = np.asarray(lum, dtype=np.float64)
     h, w = arr.shape
     _, med, std = sigma_clipped_stats(arr[::2, ::2], sigma=3.0)
-    thresh = max(1e-6, 6.0 * std)
+    thresh = threshold if threshold is not None else max(1e-6, 6.0 * std)
 
     daofind = DAOStarFinder(fwhm=3.0, threshold=thresh)
     tbl = daofind(arr - med)
@@ -97,8 +98,13 @@ def compare_stellar_photometry(
         orig = cv2.resize(orig, (nw, nh), interpolation=cv2.INTER_AREA)
         rest = cv2.resize(rest, (nw, nh), interpolation=cv2.INTER_AREA)
 
-    pos_a, flux_a, fwhm_a = _extract_stars_and_photometry(orig)
-    pos_b, flux_b, fwhm_b = _extract_stars_and_photometry(rest)
+    from astropy.stats import sigma_clipped_stats
+
+    _, orig_med, orig_std = sigma_clipped_stats(orig[::2, ::2], sigma=3.0)
+    shared_thresh = max(1e-6, 6.0 * orig_std)
+
+    pos_a, flux_a, fwhm_a = _extract_stars_and_photometry(orig, threshold=shared_thresh)
+    pos_b, flux_b, fwhm_b = _extract_stars_and_photometry(rest, threshold=shared_thresh)
 
     if len(pos_a) == 0 or len(pos_b) == 0:
         return PhotometryComparison(
@@ -119,7 +125,20 @@ def compare_stellar_photometry(
 
     matched_count = int(np.sum(matched_mask))
     matched_b_indices = set(int(i) for i in idxs[matched_mask])
-    unexpected_new = max(0, len(pos_b) - len(matched_b_indices))
+
+    # Count only truly invented new sources (bright in restored where original lacked a local peak)
+    tree_a = cKDTree(pos_a)
+    inv_dists, _ = tree_a.query(pos_b, distance_upper_bound=match_radius_px)
+    unexpected_new = 0
+    for bi, d in enumerate(inv_dists):
+        if bi in matched_b_indices or np.isfinite(d):
+            continue
+        bx, by = int(round(pos_b[bi, 0])), int(round(pos_b[bi, 1]))
+        orig_val = float(orig[min(orig.shape[0] - 1, max(0, by)), min(orig.shape[1] - 1, max(0, bx))])
+        rest_val = float(rest[min(rest.shape[0] - 1, max(0, by)), min(rest.shape[1] - 1, max(0, bx))])
+        # If restored created a bright peak > 3*orig_std higher than original at that location, flag as unexpected
+        if (rest_val - orig_val) > (3.0 * orig_std):
+            unexpected_new += 1
 
     if matched_count == 0:
         return PhotometryComparison(

@@ -97,9 +97,9 @@ def build_adaptive_plan(
 
     # 1. Background extraction strategy
     if chars.image_state == "rendered_rgb":
-        bg_method = "rendered_masked_bg" if chars.gradient_strength != "low" else "skip"
+        bg_method = "rendered_masked_bg"
         bg_smoothing = 0.25
-        bg_strength = 0.45
+        bg_strength = 0.78 if chars.gradient_strength != "low" else 0.50
     elif chars.background_coverage < th.min_background_coverage_for_extraction or (
         profile == "diffuse_nebula" and chars.structure_mask_confidence < 0.5
     ):

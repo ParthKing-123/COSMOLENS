@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -181,6 +182,8 @@ def test_png_single_and_multi_jpeg_route_f_pipeline(tmp_path: Path) -> None:
             rep1 = client.get(f"/api/v1/projects/{pid1}/report").json()
             assert rep1["input_format"] == "png"
             assert rep1["processing_route"] == "route_e_single_rendered"
+            assert rep1["validation_outcome"]["accepted"] is True
+            assert rep1["validation_outcome"]["rolled_back"] is False
         finally:
             client.delete(f"/api/v1/projects/{pid1}")
 
@@ -220,6 +223,76 @@ def test_png_single_and_multi_jpeg_route_f_pipeline(tmp_path: Path) -> None:
             rep2 = client.get(f"/api/v1/projects/{pid2}/report").json()
             assert rep2["processing_route"] == "route_f_multi_rendered"
             assert rep2["exposure_counts"]["accepted"] == 3
+            assert rep2["validation_outcome"]["accepted"] is True
+            assert rep2["validation_outcome"]["rolled_back"] is False
         finally:
             client.delete(f"/api/v1/projects/{pid2}")
+
+
+def test_large_hazy_smartphone_jpeg_fast_and_archived(tmp_path: Path) -> None:
+    """Verify high-res hazy JPEG sky enhancement runs quickly, passes quality gate, and archives outputs."""
+    archive_dir = tmp_path / "processed images"
+    settings = get_settings().model_copy(update={"processed_images_dir": archive_dir})
+
+    rng = np.random.default_rng(123)
+    h, w = 1536, 2048
+    yy, xx = np.mgrid[:h, :w]
+    # Simulate blue/orange light-polluted night sky gradient + noise + crisp stars
+    sky = np.zeros((h, w, 3), dtype=np.float32)
+    sky[..., 0] = 36.0 + 30.0 * (yy / h)
+    sky[..., 1] = 48.0 + 22.0 * (yy / h)
+    sky[..., 2] = 74.0 + 16.0 * (1.0 - xx / w)
+    for _ in range(80):
+        sx = float(rng.uniform(40, w - 40))
+        sy = float(rng.uniform(40, h - 40))
+        amp = float(rng.uniform(110.0, 200.0))
+        star = amp * np.exp(-(((xx - sx) ** 2 + (yy - sy) ** 2) / (2.0 * 1.8**2)))
+        sky += star[..., np.newaxis]
+
+    arr = np.clip(sky + rng.normal(0.0, 6.5, (h, w, 3)), 0, 255).astype(np.uint8)
+    jpg_path = tmp_path / "hazy_pleiades.jpg"
+    Image.fromarray(arr, mode="RGB").save(jpg_path, format="JPEG", quality=92)
+
+    with TestClient(app) as client:
+        p = client.post(
+            "/api/v1/projects",
+            json={"name": "Hazy Night Sky", "input_mode": "single", "processing_preference": "auto"},
+        )
+        assert p.status_code == 201
+        pid = p.json()["project_id"]
+        try:
+            with jpg_path.open("rb") as fh:
+                up = client.post(
+                    f"/api/v1/projects/{pid}/files",
+                    data={"relative_path": "hazy_pleiades.jpg", "role": "auto"},
+                    files={"file": ("hazy_pleiades.jpg", fh, "image/jpeg")},
+                )
+                assert up.status_code == 200
+
+            an = client.post(f"/api/v1/projects/{pid}/analyze").json()
+            assert an["selected_processing_route"] == "route_e_single_rendered"
+
+            job_id = client.post(
+                f"/api/v1/projects/{pid}/process",
+                json={"processing_preference": "auto", "plate_solving": "disabled"},
+            ).json()["job_id"]
+
+            t0 = time.monotonic()
+            status = process_single_job(job_id, settings=settings)
+            elapsed = time.monotonic() - t0
+            assert status == "completed"
+            assert elapsed < 30.0
+
+            rep = client.get(f"/api/v1/projects/{pid}/report").json()
+            assert rep["validation_outcome"]["accepted"] is True
+            assert rep["validation_outcome"]["rolled_back"] is False
+            assert rep["before_after_metrics"]["background_rms_change_pct"] > 5.0
+
+            archived_runs = [d for d in archive_dir.iterdir() if d.is_dir()]
+            assert len(archived_runs) == 1
+            saved_names = {f.name for f in archived_runs[0].iterdir()}
+            assert "cosmolens_final.png" in saved_names
+            assert "cosmolens_final.jpg" in saved_names
+        finally:
+            client.delete(f"/api/v1/projects/{pid}")
 
