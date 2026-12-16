@@ -49,7 +49,10 @@ class PipelineOutput:
 
 
 def _classical_linear_denoise(image_chw: np.ndarray, strength: float, protect_mask: Optional[np.ndarray]) -> np.ndarray:
-    """Conservative classical bilateral/NLM denoising on linear float32 data in normalized range."""
+    """
+    Conservative 32-bit float masked denoising on linear data.
+    Never quantizes to 8-bit or clips bright stars/nebula cores; preserves protected structures untouched.
+    """
     arr = np.asarray(image_chw, dtype=np.float32)
     is_2d = arr.ndim == 2
     if is_2d:
@@ -59,24 +62,39 @@ def _classical_linear_denoise(image_chw: np.ndarray, strength: float, protect_ma
     sample = arr[:, ::4, ::4]
     finite = sample[np.isfinite(sample)]
     offset = float(np.median(finite)) if finite.size else 0.0
-    p995 = float(np.percentile(finite, 99.5)) if finite.size else 1.0
-    scale = max(p995 - offset, 1e-5)
+    mad = max(float(np.median(np.abs(finite - offset))) * 1.4826, 1e-6) if finite.size else 1e-6
 
     clean = np.where(np.isfinite(arr), arr, offset)
-    norm_01 = np.clip((clean - offset) / scale, 0.0, 1.0)
-    u8 = np.clip(np.round(norm_01 * 255.0), 0, 255).astype(np.uint8)
 
-    h_param = max(1.0, min(6.0, 1.5 + 5.0 * float(strength)))
+    # Scale relative to sky noise MAD so bilateral sigmaColor targets background noise without clipping peaks
+    sigma_color = max(2.0 * mad * (0.5 + float(strength)), 1e-5)
+    sigma_space = 2.5
+
+    # Feather protection mask so stars & bright object structures stay completely untouched (alpha=0)
+    if protect_mask is not None:
+        base_alpha = np.where(protect_mask, 0.0, float(np.clip(strength, 0.0, 0.85))).astype(np.float32)
+        alpha_map = cv2.GaussianBlur(base_alpha, (0, 0), sigmaX=2.0)
+        # Guarantee zero alteration on strict protected pixels
+        alpha_map = np.where(protect_mask, 0.0, alpha_map)
+    else:
+        alpha_map = np.full((h, w), float(np.clip(strength, 0.0, 0.85)), dtype=np.float32)
+
     denoised_planes = []
     for ch in range(c):
-        den_u8 = cv2.fastNlMeansDenoising(u8[ch], None, h=h_param, templateWindowSize=7, searchWindowSize=17)
-        den_f = (den_u8.astype(np.float32) / 255.0) * scale + offset
-        # Only blend strongly in low-signal/sky regions, keep high-SNR stars/cores mostly intact
-        high_mask = clean[ch] > (offset + 0.15 * scale)
-        alpha_map = np.where(high_mask, 0.15 * strength, strength)
-        if protect_mask is not None:
-            alpha_map = np.where(protect_mask, alpha_map * 0.4, alpha_map)
-        denoised_planes.append((1.0 - alpha_map) * clean[ch] + alpha_map * den_f)
+        plane = clean[ch]
+        # Suppress bright peaks above background + 15*MAD before bilateral filtering to avoid halo bleed
+        bg_cap = offset + 15.0 * mad
+        clamped_for_bg = np.minimum(plane, bg_cap).astype(np.float32)
+        den_bg = cv2.bilateralFilter(
+            clamped_for_bg,
+            d=7,
+            sigmaColor=float(sigma_color),
+            sigmaSpace=sigma_space,
+        )
+        # Protect bright features strictly by dropping alpha smoothly where signal exceeds sky + 6*MAD
+        sky_weight = np.clip(1.0 - (plane - (offset + 4.0 * mad)) / (4.0 * mad), 0.0, 1.0).astype(np.float32)
+        eff_alpha = alpha_map * sky_weight
+        denoised_planes.append((1.0 - eff_alpha) * plane + eff_alpha * den_bg)
 
     out = np.stack(denoised_planes, axis=0)
     return out[0] if is_2d else out
@@ -487,9 +505,10 @@ def execute_processing_pipeline(
             0.75,
             target_hint=target_hint,
         )
-        simbad_result.warnings.append(
-            "SIMBAD candidate lookup used telescope header pointing hint rather than a solved WCS."
-        )
+        if simbad_result.identified:
+            simbad_result.warnings.append(
+                "SIMBAD candidate lookup used telescope header pointing hint rather than a solved WCS."
+            )
         all_warnings.extend(simbad_result.warnings)
 
     # Stage 6: Image characterization & Adaptive Decision Engine

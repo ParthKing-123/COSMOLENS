@@ -86,7 +86,20 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
     final completedSet = (job?.completedStages ?? []).toSet();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Processing Progress')),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => context.canPop() ? context.pop() : context.go('/'),
+        ),
+        title: const Text('Processing Progress'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.home_outlined),
+            tooltip: 'Home',
+            onPressed: () => context.go('/'),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [

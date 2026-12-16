@@ -113,5 +113,8 @@ def test_real_wizard_nebula_e2e_pipeline() -> None:
             assert rep["image_characterization"]["star_count"] >= 20
             assert rep["final_output_dimensions"] == [3008, 3008, 3]
             assert isinstance(rep["before_after_metrics"], dict)
+            assert rep["validation_outcome"]["accepted"] is True
+            assert rep["validation_outcome"]["rolled_back"] is False
+            assert rep["before_after_metrics"]["background_rms_change_pct"] > 0.0
         finally:
             client.delete(f"/api/v1/projects/{project_id}")

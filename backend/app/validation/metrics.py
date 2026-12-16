@@ -113,7 +113,7 @@ def evaluate_restoration_metrics(
         ov = o_sub.ravel()
 
     corr = 0.0
-    if rv.size > 10 and np.std(rv) > 1e-8 and np.std(ov) > 1e-8:
+    if rv.size > 10 and np.std(rv) > max(1e-8, 0.01 * float(np.std(ov))) and np.std(ov) > 1e-8:
         corr = float(abs(np.corrcoef(rv, ov)[0, 1]))
         if not np.isfinite(corr):
             corr = 0.0
