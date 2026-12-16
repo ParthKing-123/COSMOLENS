@@ -1,8 +1,17 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
 class AppConstants {
-  static const defaultBackendUrl = String.fromEnvironment(
-    'COSMOLENS_API_URL',
-    defaultValue: 'http://10.0.2.2:8000',
-  );
+  static const _envBackendUrl = String.fromEnvironment('COSMOLENS_API_URL', defaultValue: '');
+
+  static String get defaultBackendUrl {
+    if (_envBackendUrl.isNotEmpty) return _envBackendUrl;
+    if (!kIsWeb && Platform.isAndroid) {
+      return 'http://10.0.2.2:8000';
+    }
+    return 'http://127.0.0.1:8000';
+  }
 
   static const supportedSingleExtensions = ['jpg', 'jpeg', 'png', 'fit', 'fits', 'fts'];
   static const supportedFolderExtensions = ['jpg', 'jpeg', 'png', 'fit', 'fits', 'fts'];

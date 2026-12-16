@@ -83,8 +83,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
                   const SizedBox(height: 6),
                   const Text(
-                    'Android emulator: http://10.0.2.2:8000\nPhysical phone on Wi-Fi: http://YOUR_PC_LAN_IP:8000',
+                    'Deployed Render Cloud: https://your-app.onrender.com\n'
+                    'Windows PC (local): http://127.0.0.1:8000\n'
+                    'Android emulator: http://10.0.2.2:8000',
                     style: TextStyle(fontSize: 12, color: CosmoColors.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ActionChip(
+                        label: const Text('Local PC (127.0.0.1)', style: TextStyle(fontSize: 11)),
+                        onPressed: () => setState(() => _urlCtrl.text = 'http://127.0.0.1:8000'),
+                      ),
+                      ActionChip(
+                        label: const Text('Emulator (10.0.2.2)', style: TextStyle(fontSize: 11)),
+                        onPressed: () => setState(() => _urlCtrl.text = 'http://10.0.2.2:8000'),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   TextField(

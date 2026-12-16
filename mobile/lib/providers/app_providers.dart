@@ -40,7 +40,7 @@ class AppSettingsState {
 class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
   AppSettingsNotifier(this._api)
       : super(
-          const AppSettingsState(
+          AppSettingsState(
             backendUrl: AppConstants.defaultBackendUrl,
             defaultMode: 'auto',
             plateSolvingConsent: false,

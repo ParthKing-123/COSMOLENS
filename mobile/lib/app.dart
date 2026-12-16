@@ -92,6 +92,18 @@ class CosmoLensApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildCosmoTheme(),
       routerConfig: cosmoRouter,
+      builder: (context, child) {
+        if (child == null) return const SizedBox.shrink();
+        return ColoredBox(
+          color: CosmoColors.background,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 920),
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
 }
